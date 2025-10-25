@@ -1,0 +1,134 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: zabbix-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - zabbix-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '${POSTGRES_CPU_LIMIT}'
+          memory: ${POSTGRES_MEMORY_LIMIT}
+        reservations:
+          memory: ${POSTGRES_MEMORY_RESERVATION}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: ${HEALTH_CHECK_INTERVAL}
+      timeout: ${HEALTH_CHECK_TIMEOUT}
+      retries: ${HEALTH_CHECK_RETRIES}
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-${ZABBIX_VERSION}
+    container_name: zabbix-server
+    environment:
+      DB_SERVER_HOST: postgres
+      DB_SERVER_PORT: ${POSTGRES_PORT}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      ZBX_CACHESIZE: ${ZBX_CACHESIZE}
+      ZBX_HISTORYCACHESIZE: ${ZBX_HISTORYCACHESIZE}
+      ZBX_TRENDCACHESIZE: ${ZBX_TRENDCACHESIZE}
+    ports:
+      - "${ZBX_SERVER_PORT}:10051"
+    volumes:
+      - zabbix-server-data:/var/lib/zabbix
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - zabbix-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '${SERVER_CPU_LIMIT}'
+          memory: ${SERVER_MEMORY_LIMIT}
+        reservations:
+          memory: ${SERVER_MEMORY_RESERVATION}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "10051"]
+      interval: ${HEALTH_CHECK_INTERVAL}
+      timeout: ${HEALTH_CHECK_TIMEOUT}
+      retries: ${HEALTH_CHECK_RETRIES}
+
+  zabbix-web:
+    image: zabbix/zabbix-web-apache-pgsql:alpine-${ZABBIX_VERSION}
+    container_name: zabbix-web
+    environment:
+      DB_SERVER_HOST: postgres
+      DB_SERVER_PORT: ${POSTGRES_PORT}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_SERVER_PORT: ${ZBX_SERVER_PORT}
+      PHP_TZ: ${PHP_TIMEZONE}
+    ports:
+      - "${ZBX_WEB_PORT}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_healthy
+    networks:
+      - zabbix-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '${WEB_CPU_LIMIT}'
+          memory: ${WEB_MEMORY_LIMIT}
+        reservations:
+          memory: ${WEB_MEMORY_RESERVATION}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/ping"]
+      interval: ${HEALTH_CHECK_INTERVAL}
+      timeout: ${HEALTH_CHECK_TIMEOUT}
+      retries: ${HEALTH_CHECK_RETRIES}
+
+  zabbix-agent:
+    image: zabbix/zabbix-agent2:alpine-${ZABBIX_VERSION}
+    container_name: zabbix-agent
+    profiles:
+      - agent
+    environment:
+      ZBX_HOSTNAME: ${ZBX_AGENT_HOSTNAME}
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_SERVER_PORT: ${ZBX_SERVER_PORT}
+      ZBX_ACTIVE_ALLOW: "true"
+    ports:
+      - "${ZBX_AGENT_PORT}:10050"
+    depends_on:
+      zabbix-server:
+        condition: service_healthy
+    networks:
+      - zabbix-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '${AGENT_CPU_LIMIT}'
+          memory: ${AGENT_MEMORY_LIMIT}
+        reservations:
+          memory: ${AGENT_MEMORY_RESERVATION}
+    healthcheck:
+      test: ["CMD", "zabbix_agent2", "-t", "agent.ping"]
+      interval: ${HEALTH_CHECK_INTERVAL}
+      timeout: ${HEALTH_CHECK_TIMEOUT}
+      retries: ${HEALTH_CHECK_RETRIES}
+
+volumes:
+  postgres-data:
+  zabbix-server-data:
+
+networks:
+  zabbix-network:
+    driver: bridge
